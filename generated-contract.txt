@@ -1,0 +1,3 @@
+sha256:c87c44bda5796c49
+The hash of the VAIF Studio API's OpenAPI contract this SDK's generated layer was made from.
+Written by the SDK generator with that layer; do not edit by hand.

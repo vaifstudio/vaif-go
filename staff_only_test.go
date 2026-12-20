@@ -17,26 +17,9 @@ var staffOnlyPath = regexp.MustCompile(`^/(?:admin|auth/impersonate)(?:/|$)`)
 // paths: the API answers each only for VAIF platform staff, so the package
 // has no method for any of them.
 var staffOnlyOutsideAdmin = []string{
-	"DELETE /docs/api-endpoints/{id}",
-	"DELETE /docs/changelog/{id}",
-	"DELETE /docs/examples/{id}",
-	"DELETE /docs/sdk-examples/{id}",
-	"DELETE /docs/sdks/{id}",
-	"DELETE /docs/v2/pages/{id}",
 	"DELETE /flags/{key}",
-	"GET /ai/copilot/stats",
+	"GET /ai/verament/stats",
 	"GET /flags",
-	"PATCH /docs/api-endpoints/{id}",
-	"PATCH /docs/changelog/{id}",
-	"PATCH /docs/examples/{id}",
-	"PATCH /docs/sdks/{id}",
-	"PATCH /docs/v2/pages/{id}",
-	"POST /docs/api-endpoints",
-	"POST /docs/changelog",
-	"POST /docs/examples",
-	"POST /docs/sdk-examples",
-	"POST /docs/sdks",
-	"POST /docs/v2/pages",
 	"POST /enterprise/contracts",
 	"POST /enterprise/contracts/{contractId}/invoice",
 	"POST /enterprise/invoices/{invoiceId}/paid",
@@ -50,13 +33,13 @@ func TestGeneratedTableHasNoStaffOnlyOperation(t *testing.T) {
 	for _, route := range staffOnlyOutsideAdmin {
 		outside[route] = true
 	}
-	if len(outside) != 26 {
-		t.Fatalf("staffOnlyOutsideAdmin has %d distinct routes, want 26", len(outside))
+	if len(outside) != 9 {
+		t.Fatalf("staffOnlyOutsideAdmin has %d distinct routes, want 9", len(outside))
 	}
 
 	table := OperationsTable()
-	if len(table) != 775 {
-		t.Fatalf("OperationsTable() has %d operations, want 775", len(table))
+	if len(table) != 909 {
+		t.Fatalf("OperationsTable() has %d operations, want 909", len(table))
 	}
 	for name, op := range table {
 		if staffOnlyPath.MatchString(op.Path) || outside[op.Method+" "+op.Path] {
@@ -65,8 +48,8 @@ func TestGeneratedTableHasNoStaffOnlyOperation(t *testing.T) {
 	}
 
 	ungenerated := UngeneratedOperations()
-	if len(ungenerated) != 168 {
-		t.Fatalf("UngeneratedOperations() has %d entries, want 168", len(ungenerated))
+	if len(ungenerated) != 162 {
+		t.Fatalf("UngeneratedOperations() has %d entries, want 162", len(ungenerated))
 	}
 	staff := 0
 	for _, op := range ungenerated {
@@ -78,8 +61,8 @@ func TestGeneratedTableHasNoStaffOnlyOperation(t *testing.T) {
 			staff++
 		}
 	}
-	if staff != 134 {
-		t.Fatalf("%d operations are listed as platform staff only, want 134", staff)
+	if staff != 117 {
+		t.Fatalf("%d operations are listed as platform staff only, want 117", staff)
 	}
 }
 
@@ -110,8 +93,8 @@ func TestNoOperationsMethodCallsAStaffOnlyRoute(t *testing.T) {
 	// have to appear in the table.
 	table := OperationsTable()
 	typ := reflect.TypeOf(&OperationsClient{})
-	if typ.NumMethod() != 775 {
-		t.Fatalf("OperationsClient has %d exported methods, want 775", typ.NumMethod())
+	if typ.NumMethod() != 909 {
+		t.Fatalf("OperationsClient has %d exported methods, want 909", typ.NumMethod())
 	}
 	for i := 0; i < typ.NumMethod(); i++ {
 		name := typ.Method(i).Name

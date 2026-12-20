@@ -132,6 +132,14 @@ type Client struct {
 	initialSession *Session
 	sleep          func(ctx context.Context, d time.Duration) error
 
+	// serverSignInKey is the project's server sign-in key, or "" (see
+	// WithServerSignInKey). It is never put in an error, and Format leaves
+	// it and apiKey out when a client is printed.
+	serverSignInKey    string
+	serverSignInKeySet bool
+	// localDevelopment is set by WithLocalDevelopment.
+	localDevelopment bool
+
 	// Auth signs end users in and keeps their session fresh.
 	Auth *AuthClient
 	// Storage uploads, downloads and signs URLs for objects.
@@ -147,7 +155,15 @@ type Client struct {
 // NewClient creates a client for projectID, authenticating with a project API
 // key (sent as x-vaif-key). Use vk_pub_ keys in apps; vk_srv_ keys bypass
 // row-level security and belong on trusted servers only.
+//
+// On a server, NewClient also reads the project's server sign-in key from
+// VAIF_SERVER_SIGNIN_KEY (or WithServerSignInKey) and fails when it is set
+// but malformed; see WithServerSignInKey.
 func NewClient(projectID, apiKey string, opts ...Option) (*Client, error) {
+	return newClient(projectID, apiKey, false, opts)
+}
+
+func newClient(projectID, apiKey string, platform bool, opts []Option) (*Client, error) {
 	c := &Client{
 		projectID: projectID,
 		apiKey:    apiKey,
@@ -165,6 +181,20 @@ func NewClient(projectID, apiKey string, opts ...Option) (*Client, error) {
 	}
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, invalidArg("apiKey must not be empty")
+	}
+	if strings.HasPrefix(strings.TrimSpace(apiKey), serverSignInKeyPrefix) {
+		return nil, &Error{
+			Kind:    ErrInvalidArg,
+			Code:    "SERVER_SIGNIN_KEY_AS_API_KEY",
+			Message: "apiKey must be the project's publishable or server key; pass the server sign-in key with WithServerSignInKey or " + ServerSignInKeyEnv,
+		}
+	}
+	if platform {
+		if c.serverSignInKeySet {
+			return nil, invalidArg("a server sign-in key signs in a project's users; use it with NewClient and the projectID")
+		}
+	} else if err := c.resolveServerSignInKey(); err != nil {
+		return nil, err
 	}
 	if c.timeout <= 0 {
 		return nil, invalidArg("timeout must be positive")
@@ -199,6 +229,13 @@ func NewClient(projectID, apiKey string, opts ...Option) (*Client, error) {
 	c.Operations = &OperationsClient{client: c}
 	c.Realtime = newRealtimeClient(c)
 	return c, nil
+}
+
+// Format prints the client as its project ID and base URL, in every verb,
+// so that logging a client never shows the project API key or the server
+// sign-in key.
+func (c Client) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "vaif.Client{projectID: %q, baseURL: %q}", c.projectID, c.baseURL)
 }
 
 // ProjectID returns the project this client targets.
@@ -330,6 +367,9 @@ type request struct {
 	idempotent  *bool
 	timeout     time.Duration
 	absoluteURL bool // path is a full URL (presigned storage); no API headers
+	// endUserIP is the end user's address for a sign-in route, given to the
+	// call; when empty, the context's (ContextWithEndUserIP) is used.
+	endUserIP string
 }
 
 type response struct {
@@ -369,6 +409,9 @@ func (c *Client) do(ctx context.Context, req request) (*response, error) {
 	}
 	target := req.path
 	if !req.absoluteURL {
+		if err := c.checkMagicLinkRequest(ctx, req, payload); err != nil {
+			return nil, err
+		}
 		target = c.baseURL + req.path
 	}
 	if len(req.query) > 0 {
@@ -523,6 +566,7 @@ func (c *Client) attempt(ctx context.Context, req request, target string, payloa
 		if req.bearer != "" {
 			httpReq.Header.Set("Authorization", "Bearer "+req.bearer)
 		}
+		c.applyServerSignIn(ctx, req, httpReq.Header)
 	}
 	httpResp, err := c.http.Do(httpReq)
 	if err != nil {
@@ -608,7 +652,7 @@ func canceled(err error) *Error {
 // WithSession token. Platform signup and password-reset requests return
 // CONSOLE_ONLY before HTTP. Use NewClient for application end users.
 func NewPlatformClient(opts ...Option) (*Client, error) {
-	c, err := NewClient("_platform", "_platform", opts...)
+	c, err := newClient("_platform", "_platform", true, opts)
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,12 @@ var (
 	ErrConsoleOnly = errors.New("vaif: console only")
 )
 
+// errProjectIDRequired refuses, before any request, a call that signs in a
+// project's users on a client made without a project ID.
+func errProjectIDRequired(message string) *Error {
+	return &Error{Kind: ErrInvalidArg, Code: "PROJECT_ID_REQUIRED", Message: message}
+}
+
 // Error describes a failed API call. Use errors.As to read the details:
 //
 //	var apiErr *vaif.Error

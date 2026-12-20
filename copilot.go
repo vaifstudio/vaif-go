@@ -176,6 +176,29 @@ type PlanCard struct {
 	Assumptions []PlanAssumption `json:"assumptions,omitempty"`
 	// Provided are files the workspace provides, taken out of the plan.
 	Provided []ProvidedFile `json:"provided,omitempty"`
+	// TypicalCredits is what a run like this one typically settles at
+	// ("typically Low–High credits, reserved up to MaximumCredits"); nil until
+	// the server has enough settled runs of the plan's tier, effort and scope,
+	// when unmetered, and from servers before it.
+	TypicalCredits *TypicalCredits `json:"typicalCredits,omitempty"`
+}
+
+// TypicalCreditBand is a range in credits for one reservation.
+type TypicalCreditBand struct {
+	Low  int `json:"low"`
+	High int `json:"high"`
+}
+
+// TypicalCredits is a plan card's typical range: the median (Low) and 90th
+// percentile (High) share of their reservation that Runs settled runs of the
+// plan's tier, effort and scope were charged, times this plan's
+// MaximumCredits. High can be above MaximumCredits. Docs holds the same per
+// docs selection, keyed like the card's docs maximums ("api+guide"); nil
+// without a docs offer.
+type TypicalCredits struct {
+	TypicalCreditBand
+	Runs int                          `json:"runs"`
+	Docs map[string]TypicalCreditBand `json:"docs,omitempty"`
 }
 
 // PlanAssumption is an open choice a plan made instead of asking, with the
@@ -450,7 +473,7 @@ func (cp *BlueprintClient) Chat(ctx context.Context, in BlueprintChatInput) (*Bl
 		timeout = BuildTimeout
 	}
 	var out BlueprintChatResponse
-	if err := cp.call(ctx, http.MethodPost, "/ai/copilot/chat", in, timeout, &out); err != nil {
+	if err := cp.call(ctx, http.MethodPost, "/ai/verament/chat", in, timeout, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -501,7 +524,7 @@ func planAgain(ctx context.Context, cp *BlueprintClient, in PlanAgainInput, pref
 		body["generationTypes"] = in.GenerationTypes
 	}
 	var out BlueprintChatResponse
-	if err := cp.call(ctx, http.MethodPost, "/ai/copilot/chat", body, 2*time.Minute, &out); err != nil {
+	if err := cp.call(ctx, http.MethodPost, "/ai/verament/chat", body, 2*time.Minute, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -538,7 +561,7 @@ func (cp *BlueprintClient) ConfirmPlan(ctx context.Context, in ConfirmPlanInput)
 		return nil, err
 	}
 	var out BuildResponse
-	if err := cp.call(ctx, http.MethodPost, "/ai/copilot/chat", body, BuildTimeout, &out); err != nil {
+	if err := cp.call(ctx, http.MethodPost, "/ai/verament/chat", body, BuildTimeout, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -551,7 +574,7 @@ func (cp *BlueprintClient) CancelPlan(ctx context.Context, ref PlanRef) (*Cancel
 		return nil, err
 	}
 	var out CancelResponse
-	if err := cp.call(ctx, http.MethodPost, "/ai/copilot/chat", body, 0, &out); err != nil {
+	if err := cp.call(ctx, http.MethodPost, "/ai/verament/chat", body, 0, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -569,7 +592,7 @@ func (cp *BlueprintClient) QueueConfirmPlan(ctx context.Context, in ConfirmPlanI
 		return nil, err
 	}
 	var out JobCreated
-	if err := cp.call(ctx, http.MethodPost, "/ai/copilot/job", body, 0, &out); err != nil {
+	if err := cp.call(ctx, http.MethodPost, "/ai/verament/job", body, 0, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -581,7 +604,7 @@ func (cp *BlueprintClient) GetJob(ctx context.Context, jobID string) (*JobStatus
 		return nil, invalidArg("jobID must not be empty")
 	}
 	var out JobStatus
-	if err := cp.call(ctx, http.MethodGet, "/ai/copilot/job/"+url.PathEscape(jobID), nil, 0, &out); err != nil {
+	if err := cp.call(ctx, http.MethodGet, "/ai/verament/job/"+url.PathEscape(jobID), nil, 0, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -594,7 +617,7 @@ func (cp *BlueprintClient) GetSession(ctx context.Context, sessionID string) (*B
 		return nil, invalidArg("sessionID must not be empty")
 	}
 	var out BlueprintSession
-	if err := cp.call(ctx, http.MethodGet, "/ai/copilot/session/"+url.PathEscape(sessionID), nil, 0, &out); err != nil {
+	if err := cp.call(ctx, http.MethodGet, "/ai/verament/session/"+url.PathEscape(sessionID), nil, 0, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -41,7 +41,7 @@ A pull request should:
 
 ## Local development
 
-You need Go 1.26.10 or later.
+You need Go 1.27.5 or later.
 
 ```sh
 git clone https://github.com/vaifstudio/vaif-go.git

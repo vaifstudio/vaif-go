@@ -137,7 +137,7 @@ func randomURLToken() (string, error) {
 // challenge. State and CodeVerifier are generated when empty.
 func (a *AuthClient) GetOAuthSignInURL(ctx context.Context, opts OAuthOptions) (*OAuthSignIn, error) {
 	if a.client.projectID == "" {
-		return nil, &Error{Kind: ErrInvalidArg, Code: "PROJECT_ID_REQUIRED", Message: "OAuth requires a projectID"}
+		return nil, errProjectIDRequired("OAuth requires a projectID")
 	}
 	if opts.Provider != "google" && opts.Provider != "github" {
 		return nil, invalidArg("provider must be google or github")

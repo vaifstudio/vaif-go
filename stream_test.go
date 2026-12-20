@@ -38,7 +38,7 @@ func streamClient(t *testing.T, body io.ReadCloser) *Client {
 // error stays reachable through errors.Is.
 func TestEventStreamReadFailureIsAnSDKError(t *testing.T) {
 	c := streamClient(t, &failingBody{data: strings.NewReader("data: {}\n\n"), end: func() error { return errReset }})
-	resp, err := c.Operations.PostAiCopilotChatStream(context.Background(), OperationOptions{})
+	resp, err := c.Operations.PostAiVeramentChatStream(context.Background(), OperationOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestEventStreamReadFailureIsAnSDKError(t *testing.T) {
 func TestEventStreamCanceledContextIsAnSDKError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := streamClient(t, &failingBody{data: strings.NewReader(""), end: func() error { cancel(); return context.Canceled }})
-	resp, err := c.Operations.PostAiCopilotChatStream(ctx, OperationOptions{})
+	resp, err := c.Operations.PostAiVeramentChatStream(ctx, OperationOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestEventStreamCanceledContextIsAnSDKError(t *testing.T) {
 // Guard: the end of the stream is io.EOF, as io.Reader requires.
 func TestEventStreamEndIsEOF(t *testing.T) {
 	c := streamClient(t, io.NopCloser(strings.NewReader("data: {}\n\n")))
-	resp, err := c.Operations.PostAiCopilotChatStream(context.Background(), OperationOptions{})
+	resp, err := c.Operations.PostAiVeramentChatStream(context.Background(), OperationOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,46 +1,38 @@
 # VAIF Studio Go SDK
 
-<!-- BEGIN GENERATED SDK STATUS: notice:go -->
-> `github.com/vaifstudio/vaif-go` 1.0.0 is the version in this repository and has not been tagged yet. The hosted API (`https://api.vaif.studio`) and console are not available yet.
-<!-- END GENERATED SDK STATUS: notice:go -->
+> `github.com/vaifstudio/vaif-go` is published on the Go module proxy (v1.0.0). The hosted API (`https://api.vaif.studio`) and console are not available yet.
 
 The VAIF Studio Go SDK is the Go client for the [VAIF Studio](https://vaif.studio)
 API: end-user authentication, database queries, file storage, functions,
 realtime database changes, VAIF Verament and the rest of the API's operations.
 
-`https://api.vaif.studio` is the client's default base URL. Until the hosted
-API is available, requests made with the default base URL fail with an error
-that matches `vaif.ErrNetwork`. The console (`https://console.vaif.studio`),
-where projects and API keys are created, is not available yet either.
+`https://api.vaif.studio` is the client's default base URL. Create projects and
+API keys in the console (`https://console.vaif.studio`).
 
 ## Requirements
 
-- Go 1.26.10 or later. The module's `go` directive is 1.26.10, the first
-  Go 1.26 release with fixes for the standard-library vulnerabilities that
-  [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) reports
-  in earlier 1.26 releases. With the default `GOTOOLCHAIN=auto` setting, the
-  go command (Go 1.21 or later) downloads Go 1.26.10 when the installed
+- Go 1.27.5 or later. The module's `go` directive is 1.27.5, the first
+  Go release that [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)
+  reports clean: 1.26 has no fix for GO-2026-7038 (`encoding/json/v2`).
+  With the default `GOTOOLCHAIN=auto` setting, the
+  go command (Go 1.21 or later) downloads Go 1.27.5 when the installed
   toolchain is older.
-- One third-party dependency:
-  [github.com/gorilla/websocket](https://github.com/gorilla/websocket) v1.5.3,
-  used by realtime subscriptions.
+- One direct third-party dependency:
+  [github.com/gorilla/websocket](https://github.com/gorilla/websocket)
+  v1.5.4-0.20240701034025-d67f41855da4, used by realtime subscriptions, and
+  its dependency golang.org/x/net v0.64.0. No release tagged after v1.5.3 has
+  the fix for [GO-2026-6278](https://pkg.go.dev/vuln/GO-2026-6278) (v1.5.3
+  reverted it and v1.5.2 is retracted), so the module requires the first fixed
+  commit.
 - A VAIF Studio project ID and a project API key.
 
 ## Installation
 
-Version 1.0.0 has not been tagged yet. Until the `v1.0.0` tag is published,
-require the latest commit on the default branch:
-
 ```sh
-go get github.com/vaifstudio/vaif-go@main
+go get github.com/vaifstudio/vaif-go@v1.0.0
 ```
 
-The go command records a pseudo-version for that commit in your `go.mod`.
 Released versions are listed in [CHANGELOG.md](CHANGELOG.md).
-
-Without a version, `go get` selects the repository's `v0.1.1` tag and fails
-with a module path mismatch: the `v0.1.0` and `v0.1.1` tags predate this
-module path, and this module's `go.mod` retracts them.
 
 Import the package as `vaif`:
 
@@ -94,7 +86,9 @@ func main() {
 
 Apart from the standard proxy variables (`HTTPS_PROXY`, `HTTP_PROXY` and
 `NO_PROXY`), which the default HTTP transport and the realtime dialer honor,
-the SDK reads no environment variables; the program above reads its own.
+the SDK reads one environment variable: `VAIF_SERVER_SIGNIN_KEY`, the
+server sign-in key (see [Server sign-in key](#server-sign-in-key)). The
+program above reads its own.
 
 ## Authentication and configuration
 
@@ -109,10 +103,82 @@ every request in the `x-vaif-key` header.
   servers you control, and load them from a secret manager or the environment,
   not from source code.
 
+### Server sign-in key
+
+An app that signs its users in from its own server sends every sign-in from
+that server's address, so without help all of its users share one address in
+the API's per-address sign-in limits: three magic-link requests in 10 minutes
+would stop link sign-in for the whole app. The project's server sign-in key
+(`vk_sgn_` followed by 48 lowercase hex characters, created under API keys)
+lets the server name each end user's address, and the API applies its limits
+to that address instead.
+
+`NewClient` takes the key from `WithServerSignInKey` or, when that option is
+not used, from the `VAIF_SERVER_SIGNIN_KEY` environment variable
+(`NewPlatformClient` ignores the variable). A value that is not shaped like a key
+makes `NewClient` return an error with code `INVALID_SERVER_SIGNIN_KEY`; the
+error never contains the value. A printed `Client` (with `fmt` or `log/slog`)
+shows only its project ID and base URL, never the project API key or the
+server sign-in key.
+
+The key is for servers only: never ship it in a browser, mobile or desktop
+app, and never log it. The client sends it, in the `x-vaif-key` header in place
+of the project API key, only on the 11 end-user sign-in routes (sign-in,
+sign-up, refresh, sign-out, magic-link send and exchange, forgot and reset
+password, OAuth start and token, and the MFA challenge), and only together
+with the end user's public IP address in `X-VAIF-End-User-IP`. Those requests
+carry no other key header and no `Origin` header, which the API refuses with
+the key. Every other request carries the project
+API key as usual.
+
+Pass the end user's address with each call, read from your platform's trusted
+client-address header (for example the address your load balancer appends),
+never from the leftmost `X-Forwarded-For` entry, which the client can set.
+`SignIn` makes the session the client's own, so a server creates a client for
+each request that signs someone in (`NewClient` makes no request); a client
+shared by every request would send one person's access token on another
+person's requests:
+
+```go
+func signIn(w http.ResponseWriter, r *http.Request) {
+	client, err := vaif.NewClient(projectID, apiKey) // one client per request
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return
+	}
+	ctx := vaif.ContextWithEndUserIP(r.Context(), clientIP(r))
+	result, err := client.Auth.SignIn(ctx, r.FormValue("email"), r.FormValue("password"))
+	// ...
+}
+```
+
+The address must be one IPv4 or IPv6 literal. A private, loopback, link-local
+or unique-local address counts as no address: it usually means the server
+read an internal proxy instead of the client. A sign-in without a usable
+address is sent with the project API key. The magic-link calls go further:
+they refuse before any request without the key (`SERVER_SIGNIN_KEY_REQUIRED`)
+or without a usable address (`END_USER_IP_REQUIRED`), and so do the generated
+operations for the same two routes (see
+[Generated API operations](#generated-api-operations)).
+
+For local development against an API on `localhost`, `127.0.0.1` or `::1`,
+create the client with `WithLocalDevelopment()`. The magic-link calls then
+need neither the key nor an address, and a private address is sent as it is.
+A base URL on this machine is not enough by itself, since it can be a sidecar
+or proxy in front of the hosted API, and `WithLocalDevelopment` has no effect
+on any other base URL. Never set it in production.
+
+A sign-in route answers 429 with code `SERVER_SIGNIN_KEY_RATE_LIMITED` when the
+key reached its per-minute limit (600 requests by default), and
+`RATE_LIMITED` when the end user's address reached its limit. These POST requests are not retried: the
+`*vaif.Error` carries the `Retry-After` wait in `RetryAfter`. A refresh refused
+because of the key (`INVALID_API_KEY` or a `SERVER_SIGNIN_KEY_` code) keeps the
+session, since the refusal says nothing about it.
+
 ### End-user sessions
 
-After `SignIn`, `VerifyMFA`, `ExchangeOAuthCode`, or a `SignUp` that does not
-wait for email verification, the client holds the user's session and sends its
+After `SignIn`, `VerifyMFA`, `ExchangeOAuthCode`, `ExchangeMagicLink`, or a
+`SignUp` that does not wait for email verification, the client holds the user's session and sends its
 access token as a bearer token. The access token is refreshed 30 seconds
 before it expires. When the API rejects a request's access token with a 401
 response, the client refreshes the session and sends the request once more.
@@ -199,9 +265,14 @@ client, err := vaif.NewClient(projectID, apiKey,
 | `WithRetryPolicy` | `DefaultRetryPolicy()` | `NoRetry()` disables retries. |
 | `WithHTTPClient` | a new `http.Client` | Used for every HTTP request, including uploads to presigned URLs; set a proxy or TLS configuration here. Realtime connections use their own dialer, which honors the standard proxy environment variables. |
 | `WithHeader` | none | Adds a header to every API request. |
+| `WithServerSignInKey` | `VAIF_SERVER_SIGNIN_KEY` | The project's server sign-in key, for servers only; see [Server sign-in key](#server-sign-in-key). |
+| `WithLocalDevelopment` | off | For local development against an API on `localhost`, `127.0.0.1` or `::1` only; see [Server sign-in key](#server-sign-in-key). Never set it in production. |
 | `WithSession` | none | Restores a saved end-user session. The client keeps its own copy. An empty access token is refused with `ErrInvalidArg`, and a zero `ExpiresAt` is treated as one hour from now. |
 
-A `Client` is safe for concurrent use. Create one per project and reuse it.
+A `Client` is safe for concurrent use. Create one per project and reuse it,
+except on a server that signs end users in: a client holds one end-user
+session, so create a client for each such request (see
+[Server sign-in key](#server-sign-in-key)).
 
 ### Retries
 
@@ -278,8 +349,13 @@ from the server is not reported as an error. A refresh that finishes after
 `SignOut` returns an error with code `NOT_SIGNED_IN`, does not restore the
 session, and revokes the refresh token the server issued to it.
 
-`RequestPasswordReset` sends the reset email, and `ResetPassword` completes
-the reset with the token from that email.
+`RequestPasswordReset` succeeds whether or not the address has an account.
+VAIF sends the email with your project's name, from VAIF's sender or from your
+own email server if you set one up in the console.
+The link in the email opens a page on VAIF, where the user chooses a new
+password. Your app never receives the link's token. `ResetPassword` does what
+that page does. It is only for an app where the user pastes in the token from
+the emailed link; most apps never call it.
 
 Multi-factor authentication:
 
@@ -322,6 +398,185 @@ if result.MFARequired {
 	}
 }
 ```
+
+### Magic links
+
+A magic link signs the person in only in the browser that asked for it. Your
+server sends the link and keeps a secret verifier in that person's session;
+the link brings the browser back to your callback page with a one-time code in
+the URL fragment, and your server exchanges the code together with the
+verifier. Opened in any other browser, the link signs no one in. No URL ever
+carries an access token or a refresh token.
+
+Set up the project first: turn on magic links, and add your callback page's
+full URL, with its path (for example `https://app.example.com/auth/callback`),
+under Authentication > URL configuration > Redirect URLs. The callback page
+must load no third-party scripts; `NewMagicLinkCallbackPage` serves one that
+loads nothing.
+
+On the server, with `VAIF_SERVER_SIGNIN_KEY` set:
+
+```go
+const appOrigin = "https://app.example.com"
+
+func routes(mux *http.ServeMux) error {
+	page, err := vaif.NewMagicLinkCallbackPage("/auth/magic/exchange", "/sign-in")
+	if err != nil {
+		return err
+	}
+	mux.HandleFunc("POST /sign-in/magic", sendLink)
+	mux.Handle("GET /auth/callback", page)
+	mux.HandleFunc("POST /auth/magic/exchange", exchangeLink)
+	return nil
+}
+
+func sendLink(w http.ResponseWriter, r *http.Request) {
+	// Refuses a form another site submits (CROSS_SITE_REQUEST).
+	if err := vaif.RequireSameOrigin(r, appOrigin); err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	client, err := vaif.NewClient(projectID, apiKey)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return
+	}
+	ctx := vaif.ContextWithEndUserIP(r.Context(), clientIP(r))
+	flow, err := client.Auth.SendMagicLink(ctx, r.FormValue("email"), vaif.MagicLinkSendOptions{
+		RedirectURL: appOrigin + "/auth/callback",
+	})
+	if err != nil {
+		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return
+	}
+	session(r).PutMagicFlow(flow.FlowID, flow.CodeVerifier) // 15 minutes
+	http.Redirect(w, r, "/sign-in/check-email", http.StatusSeeOther)
+}
+
+func exchangeLink(w http.ResponseWriter, r *http.Request) {
+	in, err := vaif.ReadMagicLinkCallback(r, appOrigin)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "FORBIDDEN"})
+		return
+	}
+	client, err := vaif.NewClient(projectID, apiKey)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "UNAVAILABLE"})
+		return
+	}
+	sess := session(r)
+	if in.Confirm { // a link sent from the console
+		confirm, err := client.Auth.BeginMagicLinkConfirm()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "UNAVAILABLE"})
+			return
+		}
+		sess.PutMagicFlow(confirm.FlowID, confirm.CodeVerifier)
+		writeJSON(w, http.StatusOK, map[string]string{"url": confirm.URL})
+		return
+	}
+	ctx := vaif.ContextWithEndUserIP(r.Context(), clientIP(r))
+	result, err := client.Auth.ExchangeMagicLink(ctx, vaif.MagicLinkExchange{
+		Code:         in.Code,
+		FlowID:       in.FlowID,
+		CodeVerifier: sess.MagicFlow(in.FlowID), // "" when this browser did not ask
+	})
+	if !vaif.IsRetryableMagicLinkError(err) {
+		sess.DeleteMagicFlow(in.FlowID)
+	}
+	var apiErr *vaif.Error
+	switch {
+	case errors.As(err, &apiErr) && apiErr.Code == "MAGIC_LINK_OTHER_DEVICE":
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": apiErr.Code})
+	case err != nil:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "FAILED"})
+	case result.MFARequired:
+		sess.PutMFAChallenge(result.ChallengeToken)
+		writeJSON(w, http.StatusOK, map[string]string{"redirectTo": "/sign-in/mfa"})
+	default:
+		// A new session ID for the signed-in person; nothing of the old session is kept.
+		renewSession(w, r).SignIn(result.Session)
+		writeJSON(w, http.StatusOK, map[string]string{"redirectTo": "/"})
+	}
+}
+```
+
+`session(r)`, `renewSession(w, r)`, `clientIP(r)` and `writeJSON` stand for
+your application's own code:
+
+- `session(r)` is the person's session: a server-side session store, or an
+  encrypted cookie that is `HttpOnly`, `Secure` and `SameSite=Lax` or
+  `Strict`. Keep each verifier under its flow ID for 15 minutes, and at most a
+  few per person. Never put a verifier in a page, a URL or a log. A
+  `MagicLinkFlow`, `MagicLinkConfirm`, `MagicLinkExchange` or
+  `MagicLinkCallback` printed with `fmt` (in any verb) or `log/slog` shows
+  `[redacted]` in place of its code, verifier, flow ID and continue URL;
+  `encoding/json` still writes every field.
+- `renewSession(w, r)` ends the person's current session and starts a new one
+  under a new ID (a new `__Host-` cookie that is `HttpOnly`, `Secure` and
+  `SameSite=Lax`), carrying nothing over, and returns it. The tokens go only
+  into that new session, because the ID the browser had before sign-in may
+  have been planted by someone else, for example through a sibling
+  subdomain's cookie, and whoever holds that ID would otherwise be signed in
+  as the person. Renew the session the same way when `VerifyMFA` finishes a
+  sign-in that needed MFA.
+- `clientIP(r)` reads the end user's address from your platform's trusted
+  client-address header (see [Server sign-in key](#server-sign-in-key)).
+- `writeJSON` writes a JSON response with `Cache-Control: no-store`.
+- Send the link only from a form the person submitted on your site, never
+  from URL parameters. `vaif.RequireSameOrigin` refuses a request whose
+  `Origin` is not exactly `appOrigin` or whose `Sec-Fetch-Site`, when the
+  browser sends it, is not `same-origin`. Without it, another site can submit
+  the form with its own email address: the verifier lands in the person's
+  session, and the other site's link then signs the person in to its account.
+  Browsers send `Origin: null` on a form post from a page served with
+  `Referrer-Policy: no-referrer`; serve the sign-in page with the default
+  policy or `same-origin`.
+
+How the pieces fit:
+
+- `SendMagicLink` sends only the S256 challenge of a new verifier and returns
+  the flow ID and the verifier. The API answers the same way whether or not
+  the address has an account.
+- The callback page reads the fragment only, removes it from the address bar
+  before its first request, and posts `{"code", "flowId"}` (or
+  `{"confirm": true}`) to your exchange endpoint. It then follows the answer:
+  `{"redirectTo": "/path"}`, `{"url": ...}`, or `{"code":
+  "MAGIC_LINK_OTHER_DEVICE"}`, which shows `vaif.MagicLinkOtherDeviceTitle`
+  and `vaif.MagicLinkOtherDeviceBody`.
+- `ReadMagicLinkCallback` accepts only a JSON POST whose `Origin` is exactly
+  `appOrigin` and whose `Sec-Fetch-Site`, when the browser sends it, is
+  `same-origin` (`CROSS_SITE_REQUEST` otherwise).
+- `ReadMagicLinkCallback` and `RequireSameOrigin` compare `Origin` with
+  `appOrigin` as the browser writes it: scheme and host in lower case, an
+  internationalized host in punycode, no default port. An `appOrigin` of
+  `https://bücher.example` accepts `Origin: https://xn--bcher-kva.example`. A
+  host that a browser would also normalize in another way (Unicode
+  normalization or full-width characters, for example) does not match; write
+  it in its `xn--` form.
+- `ExchangeMagicLink` posts the code and the verifier to
+  `POST /projects/{projectId}/auth/magic/token`. A code that expired, was used
+  or was opened in another browser gets 400 `INVALID_GRANT`. Remove the flow
+  after a success or any error for which `IsRetryableMagicLinkError` is false.
+  Keep it after an error returned before any request, a network error, a
+  refusal of the server sign-in key or of the end-user address (401
+  `INVALID_API_KEY`, a `SERVER_SIGNIN_KEY_` code, 400 `INVALID_END_USER_IP`),
+  a 429 or a 5xx, since the link still works: a rotated or mistyped key then
+  wastes no link in flight.
+- The email also carries a 6-digit code for mail apps whose built-in browser
+  cannot reach the session. Exchange it in the browser that asked for the
+  link with `MagicLinkExchange{FallbackCode: code, FlowID: flowID,
+  CodeVerifier: verifier}`, and check the request to the endpoint that takes
+  it with `vaif.RequireSameOrigin` first, as for the send.
+- A link sent from the console arrives with `#vaif_magic=confirm` and no code.
+  `BeginMagicLinkConfirm` starts a new flow and returns VAIF's "Continue as
+  <email>?" page; once the person continues, VAIF returns to your callback
+  page with a code for that flow.
+
+`ExchangeMagicLink` also makes the session the client's own, as `SignIn` does.
+That is why the example creates a client per request (`NewClient` makes no
+request): a client shared by every request must not hold one person's
+session.
 
 ### Database queries
 
@@ -592,8 +847,8 @@ for _, file := range built.Files() {
 
 ### Generated API operations
 
-`client.Operations` has 775 methods generated from the OpenAPI description of
-the VAIF Studio API, one for each operation except the 168 that
+`client.Operations` has 909 methods generated from the OpenAPI description of
+the VAIF Studio API, one for each operation except the 162 that
 `vaif.UngeneratedOperations()` lists. They use the same transport, session
 handling, retries and errors as the rest of the client.
 
@@ -617,15 +872,24 @@ fmt.Println(project)
   returns a `*vaif.Error` matching `vaif.ErrNetwork` (or `vaif.ErrTimeout`),
   and the end of the stream returns `io.EOF`.
 - `vaif.OperationsTable()` describes every generated method, and
-  `vaif.UngeneratedOperations()` gives the reason each of the 168 other
-  operations has no method. 134 of them are listed with the reason
+  `vaif.UngeneratedOperations()` gives the reason each of the 162 other
+  operations has no method. 117 of them are listed with the reason
   `platform staff only`: the API answers them only for VAIF platform staff.
   They are every operation under `/admin/*` and `/auth/impersonate/*`, and
   the staff-only operations outside those paths: feature flags (`/flags`),
-  enterprise contract and invoice writes, Verament usage statistics
-  (`GET /ai/copilot/stats`) and documentation edits under `/docs`.
+  enterprise contract and invoice writes and Verament usage statistics
+  (`GET /ai/verament/stats`).
 - Each operation requires the credentials the API requires for it: a project
   key, an end-user session, or a console session on a platform client.
+- `PostProjectsByProjectIdAuthMagicSend` and
+  `PostProjectsByProjectIdAuthMagicToken` keep the checks of `SendMagicLink`
+  and `ExchangeMagicLink`: before any request, they refuse without the server
+  sign-in key (`SERVER_SIGNIN_KEY_REQUIRED`, also for a project other than
+  the client's, since the key is sent only for its own project) or a usable
+  end-user address in the context (`END_USER_IP_REQUIRED`), and refuse a
+  send whose `redirectUrl` fails the checks of `SendMagicLink`
+  (`INVALID_REDIRECT_URL`). `WithLocalDevelopment` lifts the first two, as
+  for the helpers. Prefer the helpers, which also make the verifier.
 
 ## Error handling
 
@@ -679,7 +943,15 @@ The client itself sets these codes:
 | `NOT_SIGNED_IN` | `ErrAuth` | The call needs an end-user session and there is none, or the user signed out while a refresh was in flight. |
 | `NO_REFRESH_TOKEN` | `ErrAuth` | The session has no refresh token to refresh with. |
 | `CONSOLE_ONLY` | `ErrConsoleOnly` | Platform sign-up and password reset happen in the console. |
-| `PROJECT_ID_REQUIRED` | `ErrInvalidArg` | OAuth sign-in needs a project client. |
+| `PROJECT_ID_REQUIRED` | `ErrInvalidArg` | OAuth sign-in and magic links need a project client. |
+| `INVALID_SERVER_SIGNIN_KEY` | `ErrInvalidArg` | `NewClient`: the server sign-in key is not `vk_sgn_` followed by 48 lowercase hex characters. |
+| `SERVER_SIGNIN_KEY_AS_API_KEY` | `ErrInvalidArg` | `NewClient`: a server sign-in key was passed as the project API key. |
+| `SERVER_SIGNIN_KEY_REQUIRED` | `ErrInvalidArg` | A magic-link call without a server sign-in key, outside `WithLocalDevelopment`. |
+| `END_USER_IP_REQUIRED` | `ErrInvalidArg` | A magic-link call without the end user's public IP address, outside `WithLocalDevelopment`. |
+| `INVALID_REDIRECT_URL` | `ErrInvalidArg` | `SendMagicLink`: the redirect URL is missing, not https, carries a user name, a fragment or a `vaif_` query parameter, or is longer than 2048 characters. |
+| `MAGIC_LINK_INVALID` | `ErrInvalidArg`, or `ErrValidation` from `ReadMagicLinkCallback` | The code, the 6-digit code or the flow ID is malformed, or the exchange request is not the callback page's JSON POST. |
+| `MAGIC_LINK_OTHER_DEVICE` | `ErrInvalidArg` | `ExchangeMagicLink` was given no verifier: the link was opened in a browser that did not ask for it. |
+| `CROSS_SITE_REQUEST` | `ErrAuth` | `ReadMagicLinkCallback`: the request's `Origin` or `Sec-Fetch-Site` is not this site's. |
 | `INVALID_REALTIME_URL` | `ErrInvalidArg` | The base URL cannot carry a realtime connection securely. |
 | `BUCKET_NOT_FOUND` | `ErrNotFound` | No bucket has the given name. |
 | `STORAGE_UPLOAD_FAILED` | by status, or `ErrNetwork` | The `Upload` request to the object store failed, and the failure carried no code of its own. |

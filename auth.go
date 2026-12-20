@@ -371,10 +371,12 @@ func (a *AuthClient) runRefresh(ctx context.Context, call *refreshCall, current 
 	resp, err := a.client.do(ctx, request{method: http.MethodPost, path: a.path("refresh"), header: header})
 	if err != nil {
 		var apiErr *Error
-		if errors.As(err, &apiErr) && errors.Is(apiErr, ErrAuth) {
+		if errors.As(err, &apiErr) && errors.Is(apiErr, ErrAuth) && !isAPIKeyRefusal(apiErr) {
 			// Revoked or expired refresh token: the session is over, unless
 			// SignOut, SetSession or a sign-in replaced it while the request
 			// was in flight. setIfCurrent compares and clears under one lock.
+			// A refusal of the API key (a revoked or mistyped server sign-in
+			// key) says nothing about the session, which is kept.
 			a.setIfCurrent(current, nil, EventSignedOut)
 		}
 		call.err = err
@@ -472,7 +474,9 @@ func (a *AuthClient) RequestPasswordReset(ctx context.Context, email string) err
 	return err
 }
 
-// ResetPassword sets a new password using the token from the reset email.
+// ResetPassword sets a new password, as VAIF's reset page does. The emailed
+// link opens that page, not the app, so this is only for an app where the user
+// pastes in the token from the emailed link; most apps never call it.
 func (a *AuthClient) ResetPassword(ctx context.Context, token, newPassword string) error {
 	_, err := a.client.do(ctx, request{
 		method: http.MethodPost,

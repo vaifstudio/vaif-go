@@ -137,7 +137,11 @@ func operate(ctx context.Context, api string, h *http.Client, clients map[string
 		}
 		return map[string]any{"files": r.Files}, nil
 	case "invokeFunction":
-		r, e := c.Functions.Invoke(ctx, s("name"), map[string]any{}, nil)
+		body, ok := a["body"]
+		if !ok {
+			body = map[string]any{}
+		}
+		r, e := c.Functions.Invoke(ctx, s("name"), body, nil)
 		if e != nil {
 			return nil, e
 		}

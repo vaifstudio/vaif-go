@@ -300,7 +300,7 @@ func TestStreamFailureAfterARedirectHidesTheSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Operations.PostAiCopilotChatStream(ctx, vaif.OperationOptions{})
+	_, err = c.Operations.PostAiVeramentChatStream(ctx, vaif.OperationOptions{})
 	for _, text := range chainText(err) {
 		if strings.Contains(text, "secret") {
 			t.Errorf("error chain carries the signature: %q", text)
@@ -347,7 +347,7 @@ func TestStreamOperationReportsARefusedRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Operations.PostAiCopilotChatStream(ctx, vaif.OperationOptions{})
+	_, err = c.Operations.PostAiVeramentChatStream(ctx, vaif.OperationOptions{})
 	var apiErr *vaif.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "INSECURE_REDIRECT" || !errors.Is(err, vaif.ErrRequest) {
 		t.Fatalf("stream error = %v; want ErrRequest with code INSECURE_REDIRECT", err)

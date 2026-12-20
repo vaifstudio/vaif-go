@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         # The version in go.mod's go directive, and the current Go release.
-        go: ['1.26.10', 'stable']
+        go: ['1.27.5', 'stable']
     env:
       # Build with the toolchain installed below; never switch to another.
       GOTOOLCHAIN: local

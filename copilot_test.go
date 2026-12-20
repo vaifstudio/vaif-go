@@ -37,7 +37,7 @@ func TestBlueprintChatSendsAutoConfirmWithTheAccountToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.last()
-	if r.Method != "POST" || r.Path != "/ai/copilot/chat" {
+	if r.Method != "POST" || r.Path != "/ai/verament/chat" {
 		t.Fatalf("%s %s", r.Method, r.Path)
 	}
 	if got := r.Header.Get("Authorization"); got != "Bearer "+token {
@@ -74,7 +74,7 @@ func TestConfirmPlanPostsThePlanIDInItsSessionWithItsMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.last()
-	if r.Path != "/ai/copilot/chat" {
+	if r.Path != "/ai/verament/chat" {
 		t.Fatalf("path %s", r.Path)
 	}
 	equalJSON(t, r.Body, `{"projectId":"`+projectID+`","sessionId":"`+sessionID+`","message":"`+prompt+`","generationTypes":["schema"],"preflight":{"confirmPlanId":"`+planID+`"}}`)
@@ -161,7 +161,7 @@ func TestQueueConfirmPlanAndGetJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := f.last(); r.Path != "/ai/copilot/job" || job.JobID != "j1" {
+	if r := f.last(); r.Path != "/ai/verament/job" || job.JobID != "j1" {
 		t.Fatalf("%s %+v", r.Path, job)
 	}
 	equalJSON(t, []byte(mustField(t, f.last().Body, "preflight")), `{"confirmPlanId":"`+planID+`"}`)
@@ -169,7 +169,7 @@ func TestQueueConfirmPlanAndGetJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := f.last(); r.Method != "GET" || r.Path != "/ai/copilot/job/j1" {
+	if r := f.last(); r.Method != "GET" || r.Path != "/ai/verament/job/j1" {
 		t.Fatalf("%s %s", r.Method, r.Path)
 	}
 	if status.Result == nil || status.Result.PlanID != planID || len(status.Result.Files) != 1 {
@@ -186,7 +186,7 @@ func TestGetSessionReturnsTheWaitingCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.last().Path != "/ai/copilot/session/"+sessionID {
+	if f.last().Path != "/ai/verament/session/"+sessionID {
 		t.Fatalf("path %s", f.last().Path)
 	}
 	if s.PendingPlan == nil || s.PendingPlan.Plan.PlanID != planID || s.PendingPlan.Prompt != prompt {
@@ -347,6 +347,39 @@ func TestPlanCardDecodesEngine(t *testing.T) {
 	}
 }
 
+// VR-2: the card's typical range decodes, per docs selection too; null and
+// absent (older servers) are nil.
+func TestPlanCardDecodesTypicalCredits(t *testing.T) {
+	typical := map[string]any{"low": 23, "high": 46, "runs": 31, "docs": map[string]any{"guide": map[string]any{"low": 32, "high": 64}}}
+	f := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "preflightRequired": map[string]any{"kind": "plan", "plan": map[string]any{"planId": planID, "maximumCredits": 115, "typicalCredits": typical}}})
+	})
+	res, err := newClient(t, f).Verament(token).Chat(ctx, vaif.BlueprintChatInput{ProjectID: projectID, Message: prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.PreflightRequired.Plan.TypicalCredits
+	if got == nil || got.Low != 23 || got.High != 46 || got.Runs != 31 {
+		t.Fatalf("typicalCredits %+v", got)
+	}
+	if len(got.Docs) != 1 || got.Docs["guide"] != (vaif.TypicalCreditBand{Low: 32, High: 64}) {
+		t.Fatalf("typicalCredits.docs %+v", got.Docs)
+	}
+
+	for _, plan := range []map[string]any{{"planId": planID, "typicalCredits": nil}, {"planId": planID}} {
+		old := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, 200, map[string]any{"ok": true, "preflightRequired": map[string]any{"kind": "plan", "plan": plan}})
+		})
+		res, err = newClient(t, old).Verament(token).Chat(ctx, vaif.BlueprintChatInput{ProjectID: projectID, Message: prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.PreflightRequired.Plan.TypicalCredits != nil {
+			t.Fatalf("typicalCredits %+v", res.PreflightRequired.Plan.TypicalCredits)
+		}
+	}
+}
+
 // A confirm names no tier or effort: the plan's own choice is what it builds.
 func TestConfirmPlanSendsNoTier(t *testing.T) {
 	f := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -500,7 +533,7 @@ func TestAssumptionChoicesReplanAndPlanWithDefaults(t *testing.T) {
 	if _, err := cp.QueueConfirmPlan(ctx, vaif.ConfirmPlanInput{PlanRef: planRef(), AssumptionChoices: map[string]string{"a1": "assets"}}); err != nil {
 		t.Fatal(err)
 	}
-	if r := f.last(); r.Path != "/ai/copilot/job" {
+	if r := f.last(); r.Path != "/ai/verament/job" {
 		t.Fatalf("path %s", r.Path)
 	}
 	equalJSON(t, []byte(mustField(t, f.last().Body, "preflight")), `{"confirmPlanId":"`+planID+`","assumptionChoices":{"a1":"assets"}}`)

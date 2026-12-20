@@ -1,8 +1,10 @@
 module github.com/vaifstudio/vaif-go
 
-go 1.26.10
+go 1.27.5
 
-require github.com/gorilla/websocket v1.5.3
+require github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
+
+require golang.org/x/net v0.64.0 // indirect
 
 // Tags v0.1.0 and v0.1.1 in this repository predate the module path
 // github.com/vaifstudio/vaif-go. Their go.mod declares github.com/vaifllc/vaif-go,

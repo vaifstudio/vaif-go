@@ -8,24 +8,34 @@ import (
 )
 
 // The module requires one dependency, at a version with no known advisory,
-// and the go directive names the first Go 1.26 release without the
-// standard-library advisories govulncheck reports for earlier ones. Changing
-// either is a deliberate change to this test.
+// plus that version's own dependency. v1.5.3 has GO-2026-6278 (a weak PRNG
+// for the WebSocket mask key): it reverted the v1.5.1 fix, v1.5.2 is
+// retracted, and no later release is tagged, so the module requires the
+// first fixed commit. The go directive names the first Go 1.26 release
+// without the standard-library advisories govulncheck reports for earlier
+// ones. Changing either is a deliberate change to this test.
 func TestModuleRequirements(t *testing.T) {
 	raw, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mod := string(raw)
-	if got := regexp.MustCompile(`(?m)^go (\S+)$`).FindStringSubmatch(mod); got == nil || got[1] != "1.26.10" {
-		t.Fatalf("go directive = %v; want 1.26.10", got)
+	if got := regexp.MustCompile(`(?m)^go (\S+)$`).FindStringSubmatch(mod); got == nil || got[1] != "1.27.5" {
+		t.Fatalf("go directive = %v; want 1.27.5", got)
 	}
 	var requires []string
-	for _, m := range regexp.MustCompile(`(?m)^require (\S+ \S+)$`).FindAllStringSubmatch(mod, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^require (\S+ \S+)(?: // indirect)?$`).FindAllStringSubmatch(mod, -1) {
 		requires = append(requires, m[1])
 	}
-	if strings.Contains(mod, "require (") || strings.Join(requires, ", ") != "github.com/gorilla/websocket v1.5.3" {
-		t.Fatalf("requirements = %q; want only github.com/gorilla/websocket v1.5.3", requires)
+	// The fixed websocket pseudo-version requires golang.org/x/net (for its
+	// proxy support). x/net is pinned above that minimum because v0.26.0 has
+	// advisories of its own; govulncheck's module scan in CI checks it.
+	const want = "github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4, golang.org/x/net v0.64.0"
+	if strings.Contains(mod, "require (") || strings.Join(requires, ", ") != want {
+		t.Fatalf("requirements = %q; want %s", requires, want)
+	}
+	if !strings.Contains(mod, "require golang.org/x/net v0.64.0 // indirect") {
+		t.Fatalf("golang.org/x/net must stay an indirect requirement (it is the websocket module's dependency, not ours)")
 	}
 }
 

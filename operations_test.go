@@ -126,9 +126,9 @@ func TestGeneratedTableCoversTheSpec(t *testing.T) {
 	}
 	sort.Strings(want)
 	sort.Strings(got)
-	// 943 operations: 775 generated and 168 listed as not generated.
-	if len(want) != 943 || len(got) != 943 {
-		t.Fatalf("the OpenAPI description has %d operations and the tables %d, want 943 in both", len(want), len(got))
+	// 1071 operations: 909 generated and 162 listed as not generated.
+	if len(want) != 1071 || len(got) != 1071 {
+		t.Fatalf("the OpenAPI description has %d operations and the tables %d, want 1071 in both", len(want), len(got))
 	}
 	if strings.Join(want, "\n") != strings.Join(got, "\n") {
 		t.Fatalf("generated table (%d) does not match the API's OpenAPI description (%d); the maintainers regenerate operations_generated.go (see CONTRIBUTING.md)", len(got), len(want))
